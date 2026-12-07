@@ -512,12 +512,15 @@ html.theme-dark .brand-logo{
       position:fixed; inset:0;
       background: rgba(2,6,23,.55);
       display:none;
-      align-items:center;
+      align-items:flex-start;   /* with .modal's auto margin: centred when it fits, scrollable when it doesn't */
       justify-content:center;
       padding:18px;
       z-index:1000;
+      overflow-y:auto;
+      overscroll-behavior:contain;
     }
     .modal{
+      margin:auto 0;
       width:min(680px, 100%);
       background:#fff;
       border-radius:20px;
@@ -567,6 +570,39 @@ html.theme-dark .brand-logo{
       line-height:1.5;
       margin-top:10px;
     }
+
+    /* Order form: it stays white in dark mode, so keep its text dark */
+    .modal{color:#0f172a}
+    .modal label,
+    .modal .small{color:#475569}
+    .modal .close{color:#0f172a}
+
+    .stepLabel{
+      font-size:12px;
+      font-weight:900;
+      letter-spacing:.04em;
+      text-transform:uppercase;
+      color:#475569;
+      margin:18px 0 0;
+    }
+    .btn:disabled,
+    .btn:disabled:hover{
+      opacity:.45;
+      cursor:not-allowed;
+      transform:none;
+      box-shadow:none;
+    }
+    .formStatus{
+      font-size:13px;
+      line-height:1.5;
+      margin-top:10px;
+      color:#475569;
+    }
+    .formStatus:empty{display:none}
+    .formStatus.isError{color:#b91c1c}
+    .formStatus.isOk{color:#15803d}
+    .modal input[aria-invalid="true"]{border-color:#dc2626}
+    [hidden]{display:none !important}
 
 @keyframes spin{to{transform: rotate(360deg)}}
 
@@ -1121,7 +1157,7 @@ html{
 
     <div class="contactRow">
       <span class="contactTag">WhatsApp</span>
-      <a class="contactLink" href="https://wa.me/91" target="_blank" rel="noopener noreferrer">
+      <a class="contactLink" href="https://wa.me/918169117711" target="_blank" rel="noopener noreferrer">
         +91 8169117711
       </a>
       <a class="contactLink" href="https://www.instagram.com/jo_ssshhh_/" target="_blank" rel="noopener noreferrer">
@@ -1151,8 +1187,11 @@ html{
       </div>
 
       <div class="modalBody">
-        <p style="margin:0;color:#475569;line-height:1.6">
-          You selected <b id="selectedPlan">—</b>. Fill the details below. This helps you respond professionally and consistently.
+        <p id="introPackage" style="margin:0;color:#475569;line-height:1.6">
+          You selected <b id="selectedPlan">—</b>. Fill in your details, then send them by email or WhatsApp so we know exactly what to work on. After that, pay to confirm your order.
+        </p>
+        <p id="introEnquiry" style="margin:0;color:#475569;line-height:1.6" hidden>
+          Have a question before you order? Fill in your details and send your enquiry by email or WhatsApp, and we'll get back to you.
         </p>
 
         <div class="fieldRow">
@@ -1180,13 +1219,22 @@ html{
         <label for="notes">Notes (optional)</label>
         <textarea id="notes" placeholder="Paste a job link, job description, or key notes here..."></textarea>
 
+        <div class="stepLabel" id="sendStepLabel">Step 1 · Send your details</div>
         <div class="modalCta">
-          <button class="btn btnPrimary" id="proceedBtn">Proceed</button>
-          <button class="btn btnGhost" id="copyMsgBtn">Copy message</button>
+          <button class="btn btnPrimary" id="sendEmailBtn" type="button">Send by email</button>
+          <button class="btn btnPrimary" id="sendWhatsAppBtn" type="button">Send on WhatsApp</button>
+          <button class="btn btnGhost" id="copyMsgBtn" type="button">Copy message</button>
         </div>
+        <div class="formStatus" id="formStatus" role="status" aria-live="polite"></div>
 
-        <div class="small">
-          Payments are processed via Stripe. “Proceed” opens your Stripe Payment Link for the selected plan.
+        <div id="payStep">
+          <div class="stepLabel">Step 2 · Pay to confirm</div>
+          <div class="modalCta">
+            <button class="btn btnPrimary" id="payBtn" type="button" disabled>Pay with Stripe</button>
+          </div>
+          <div class="small" id="payNote">
+            Send your details first, then pay here. Payments are processed securely by Stripe.
+          </div>
         </div>
       </div>
     </div>
@@ -1347,14 +1395,65 @@ html{
     const closeModal = document.getElementById("closeModal");
     const selectedPlanEl = document.getElementById("selectedPlan");
     const openContact = document.getElementById("openContact");
-    const proceedBtn = document.getElementById("proceedBtn");
+    const introPackage = document.getElementById("introPackage");
+    const introEnquiry = document.getElementById("introEnquiry");
+    const sendStepLabel = document.getElementById("sendStepLabel");
+    const sendEmailBtn = document.getElementById("sendEmailBtn");
+    const sendWhatsAppBtn = document.getElementById("sendWhatsAppBtn");
     const copyMsgBtn = document.getElementById("copyMsgBtn");
+    const formStatus = document.getElementById("formStatus");
+    const payStep = document.getElementById("payStep");
+    const payBtn = document.getElementById("payBtn");
+    const payNote = document.getElementById("payNote");
+
+    // Where customers' details are sent
+    const CONTACT_EMAIL = "joshuadsouza069@gmail.com";
+    const CONTACT_WHATSAPP = "918169117711";        // country code + number, digits only
+    const CONTACT_WHATSAPP_SHOWN = "+91 8169117711";
+
+    const STRIPE_LINKS = {
+      "Starter": "https://buy.stripe.com/14A5kwb8FfxLb4O0cA6EU02",
+      "Professional": "https://buy.stripe.com/9B6fZafoVgBP7SC3oM6EU01",
+      "Premium": "https://buy.stripe.com/8x214g90xfxLa0Kf7u6EU03"
+    };
+
+    const fields = {
+      name: document.getElementById("name"),
+      email: document.getElementById("email"),
+      role: document.getElementById("role"),
+      deadline: document.getElementById("deadline"),
+      notes: document.getElementById("notes")
+    };
+
+    const PAY_NOTE_BEFORE = "Send your details first, then pay here. Payments are processed securely by Stripe.";
+    const PAY_NOTE_AFTER = "Next: pay to confirm your order. Payments are processed securely by Stripe.";
 
     let selectedPlan = null;
+
+    function isPackage(){ return Boolean(STRIPE_LINKS[selectedPlan]); }
+
+    function setStatus(text, kind){
+      formStatus.textContent = text || "";
+      formStatus.classList.toggle("isError", kind === "error");
+      formStatus.classList.toggle("isOk", kind === "ok");
+    }
+
+    function clearInvalid(){
+      Object.values(fields).forEach(f => f.removeAttribute("aria-invalid"));
+    }
 
     function openModal(plan){
       selectedPlan = plan || "Quick enquiry";
       selectedPlanEl.textContent = selectedPlan;
+      const pkg = isPackage();
+      introPackage.hidden = !pkg;
+      introEnquiry.hidden = pkg;
+      payStep.hidden = !pkg;
+      sendStepLabel.textContent = pkg ? "Step 1 · Send your details" : "Send your enquiry";
+      payBtn.disabled = true;
+      payNote.textContent = PAY_NOTE_BEFORE;
+      setStatus("");
+      clearInvalid();
       overlay.style.display = "flex";
       document.body.style.overflow = "hidden";
     }
@@ -1372,48 +1471,97 @@ html{
     overlay.addEventListener("click", (e) => { if(e.target === overlay) hideModal(); });
     window.addEventListener("keydown", (e) => { if(e.key === "Escape") hideModal(); });
 
-    const STRIPE_LINKS = {
-      "Starter": "https://buy.stripe.com/14A5kwb8FfxLb4O0cA6EU02",
-      "Professional": "https://buy.stripe.com/9B6fZafoVgBP7SC3oM6EU01",
-      "Premium": "https://buy.stripe.com/8x214g90xfxLa0Kf7u6EU03"
-    };
+    Object.values(fields).forEach(f => {
+      f.addEventListener("input", () => f.removeAttribute("aria-invalid"));
+    });
 
-    proceedBtn.addEventListener("click", () => {
-      if(!selectedPlan || !STRIPE_LINKS[selectedPlan]){
-        alert("Please choose a package first.");
-        return;
+    function joinList(items){
+      return items.length < 2 ? items.join("") : items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+    }
+
+    // Returns the form values, or null (and shows what's missing) if a required field is empty.
+    function validate(){
+      const v = {};
+      for (const [key, el] of Object.entries(fields)) v[key] = el.value.trim();
+
+      clearInvalid();
+      const missing = [];
+      if (!v.name){ missing.push("your name"); fields.name.setAttribute("aria-invalid", "true"); }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)){ missing.push("a valid email"); fields.email.setAttribute("aria-invalid", "true"); }
+      if (isPackage() && !v.role){ missing.push("your target role"); fields.role.setAttribute("aria-invalid", "true"); }
+
+      if (missing.length){
+        setStatus("Please add " + joinList(missing) + ".", "error");
+        const first = Object.values(fields).find(f => f.getAttribute("aria-invalid") === "true");
+        if (first) first.focus();
+        return null;
       }
-      
-      window.open(STRIPE_LINKS[selectedPlan], "_blank", "noopener,noreferrer");
+      return v;
+    }
+
+    function buildSubject(v){
+      return isPackage() ? `RoleFit order: ${selectedPlan} - ${v.name}` : `RoleFit enquiry - ${v.name}`;
+    }
+
+    function buildMessage(v){
+      return [
+        "Hi RoleFit,",
+        "",
+        isPackage() ? `I'd like to order the ${selectedPlan} package.` : "I have a quick enquiry.",
+        "",
+        `Name: ${v.name || "—"}`,
+        `Email: ${v.email || "—"}`,
+        `Target role: ${v.role || "—"}`,
+        `Deadline: ${v.deadline || "—"}`,
+        "",
+        "Notes:",
+        v.notes || "—"
+      ].join("\n");
+    }
+
+    function afterSent(text){
+      if (isPackage()){
+        payBtn.disabled = false;
+        payNote.textContent = PAY_NOTE_AFTER;
+        setStatus(text + " Then use Step 2 to pay.", "ok");
+      } else {
+        setStatus(text + " We'll get back to you soon.", "ok");
+      }
+    }
+
+    sendEmailBtn.addEventListener("click", () => {
+      const v = validate();
+      if (!v) return;
+      const body = buildMessage(v).replace(/\n/g, "\r\n");
+      const url = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(buildSubject(v))}&body=${encodeURIComponent(body)}`;
+      try { window.location.href = url; } catch (err) { /* no email app available here */ }
+      afterSent(`Your email app should open with the message ready: just press send. If nothing opens, use “Copy message” and email it to ${CONTACT_EMAIL}.`);
+    });
+
+    sendWhatsAppBtn.addEventListener("click", () => {
+      const v = validate();
+      if (!v) return;
+      const url = `https://wa.me/${CONTACT_WHATSAPP}?text=${encodeURIComponent(buildMessage(v))}`;
+      window.open(url, "_blank", "noopener,noreferrer");
+      afterSent("WhatsApp should open with the message ready: just press send.");
     });
 
     copyMsgBtn.addEventListener("click", async () => {
-      const name = document.getElementById("name").value.trim();
-      const email = document.getElementById("email").value.trim();
-      const role = document.getElementById("role").value.trim();
-      const deadline = document.getElementById("deadline").value.trim();
-      const notes = document.getElementById("notes").value.trim();
-
-      const msg =
-`Hi RoleFit,
-
-I’d like to purchase the ${selectedPlan} package.
-
-Name: ${name || "—"}
-Email: ${email || "—"}
-Target role: ${role || "—"}
-Deadline: ${deadline || "—"}
-
-Notes:
-${notes || "—"}`;
-
+      const v = validate();
+      if (!v) return;
       try{
-        await navigator.clipboard.writeText(msg);
+        await navigator.clipboard.writeText(buildMessage(v));
         copyMsgBtn.textContent = "Copied";
         setTimeout(() => copyMsgBtn.textContent = "Copy message", 1100);
+        afterSent(`Message copied. Paste it into an email to ${CONTACT_EMAIL} or a WhatsApp message to ${CONTACT_WHATSAPP_SHOWN}.`);
       }catch{
-        alert("Copy failed. You can manually copy from the fields.");
+        setStatus("Couldn't copy automatically. Please use “Send by email” or “Send on WhatsApp” instead.", "error");
       }
+    });
+
+    payBtn.addEventListener("click", () => {
+      if (!isPackage() || payBtn.disabled) return;
+      window.open(STRIPE_LINKS[selectedPlan], "_blank", "noopener,noreferrer");
     });
   </script>
   <script>
@@ -1445,7 +1593,15 @@ introOrb.addEventListener("click", (e) => {
     window.triggerIntroExplosion();
   }
 
-  history.replaceState(null, "", location.pathname);
+  // Clear any #hash from the address bar. Some embedded or sandboxed views
+  // (previews, in-app browsers) refuse this, so never let it stop the entry.
+  if (location.hash) {
+    try {
+      history.replaceState(null, "", location.pathname + location.search);
+    } catch (err) {
+      /* ignore: the address can't be changed here */
+    }
+  }
   window.scrollTo(0, 0);
 
   introOrb.style.transform = "translate(-50%, -50%) scale(24)";
